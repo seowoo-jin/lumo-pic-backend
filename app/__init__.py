@@ -14,22 +14,9 @@ def create_app(config_class=Config):
     app = Flask(__name__)
     app.config.from_object(config_class)
 
-    # Test if configured DB is reachable; fall back to SQLite if not
-    db_uri = app.config.get('SQLALCHEMY_DATABASE_URI', '')
-    if db_uri.startswith('mysql') or db_uri.startswith('postgresql'):
-        try:
-            from sqlalchemy import create_engine
-            engine = create_engine(db_uri, pool_pre_ping=True)
-            conn = engine.connect()
-            conn.close()
-            engine.dispose()
-        except Exception as e:
-            logger.warning(f'Could not connect to database ({e}). Falling back to SQLite.')
-            app.config['SQLALCHEMY_DATABASE_URI'] = 'sqlite:///pickpic.db'
-            app.config['SQLALCHEMY_ENGINE_OPTIONS'] = {}
-
     # If using SQLite, remove pool options that don't apply
-    if app.config['SQLALCHEMY_DATABASE_URI'].startswith('sqlite'):
+    db_uri = app.config.get('SQLALCHEMY_DATABASE_URI', '')
+    if db_uri.startswith('sqlite'):
         app.config['SQLALCHEMY_ENGINE_OPTIONS'] = {}
 
     # Ensure upload folder exists
@@ -94,10 +81,13 @@ def create_app(config_class=Config):
     api.add_namespace(battle_ns, path='/api/v1/battle')
     api.add_namespace(admin_ns, path='/api/v1/admin')
 
-    # Create tables
+    # Create tables (safe for concurrent workers)
     with app.app_context():
         from app.infra_model import user_model, post_model, comment_model
         from app.infra_model import battle_vote_model, weekly_winner_model, admin_log_model
-        db.create_all()
+        try:
+            db.create_all()
+        except Exception as e:
+            logger.warning(f'Table creation skipped (may already exist): {e}')
 
     return app

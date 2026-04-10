@@ -2,14 +2,18 @@ import uuid
 from io import BytesIO
 
 import boto3
+from botocore.config import Config as BotoConfig
 from PIL import Image
 from flask import current_app
 
 
 def get_s3_client():
+    region = current_app.config.get('AWS_REGION', 'ap-northeast-2')
     return boto3.client(
         's3',
-        region_name=current_app.config.get('AWS_REGION', 'ap-northeast-2'),
+        region_name=region,
+        endpoint_url=f'https://s3.{region}.amazonaws.com',
+        config=BotoConfig(s3={'addressing_style': 'virtual'}),
     )
 
 
