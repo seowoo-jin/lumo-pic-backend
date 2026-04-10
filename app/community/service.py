@@ -1,12 +1,10 @@
-import os
-from flask import current_app
 from app.infra_model.post_model import Post
 from app.infra_repository import post_repository, comment_repository, user_repository
 from app.common.enums import PostStatus
 from app.common.exceptions import (
     NotFoundException, ForbiddenException, ValidationException, BadRequestException
 )
-from app.common.utils import save_uploaded_image, extract_exif_data
+from app.common.s3 import generate_thumbnail, get_presigned_url, extract_exif_from_s3
 from app.common.timezone import format_datetime
 from app.common.constants import POST_TITLE_MAX_LENGTH, POST_CONTENT_MAX_LENGTH
 
@@ -19,8 +17,8 @@ def _serialize_post(post):
         'id': post.id,
         'title': post.title,
         'content': post.content,
-        'photo_url': post.photo_url,
-        'thumbnail_url': post.thumbnail_url,
+        'photo_url': get_presigned_url(post.photo_url) if post.photo_url else None,
+        'thumbnail_url': get_presigned_url(post.thumbnail_url) if post.thumbnail_url else None,
         'allow_comments': post.allow_comments,
         'exif_data': post.exif_data,
         'status': post.status,
@@ -36,33 +34,35 @@ def _serialize_post(post):
     }
 
 
-def create_post(user_id, title, content=None, allow_comments=True, photo_file=None):
+def create_post(user_id, title, content=None, allow_comments=True, s3_key=None):
     if not title or len(title.strip()) == 0:
         raise ValidationException('Title is required')
     if len(title) > POST_TITLE_MAX_LENGTH:
         raise ValidationException(f'Title must be at most {POST_TITLE_MAX_LENGTH} characters')
     if content and len(content) > POST_CONTENT_MAX_LENGTH:
         raise ValidationException(f'Content must be at most {POST_CONTENT_MAX_LENGTH} characters')
+    if not s3_key:
+        raise BadRequestException('s3_key is required')
 
-    photo_url = None
-    thumbnail_url = None
+    # Generate thumbnail from the uploaded S3 object
+    thumbnail_key = None
     exif_data = None
+    try:
+        thumbnail_key = generate_thumbnail(s3_key)
+    except Exception:
+        thumbnail_key = s3_key  # fallback to original
 
-    if photo_file:
-        upload_folder = current_app.config.get('UPLOAD_FOLDER', 'uploads')
-        photo_url, thumbnail_url = save_uploaded_image(photo_file, upload_folder)
-        if photo_url is None:
-            raise BadRequestException('Invalid image file. Allowed: png, jpg, jpeg, gif, webp')
-
-        filepath = os.path.join(upload_folder, os.path.basename(photo_url))
-        exif_data = extract_exif_data(filepath)
+    try:
+        exif_data = extract_exif_from_s3(s3_key)
+    except Exception:
+        pass
 
     post = Post(
         user_id=user_id,
         title=title.strip(),
         content=content.strip() if content else None,
-        photo_url=photo_url,
-        thumbnail_url=thumbnail_url,
+        photo_url=s3_key,
+        thumbnail_url=thumbnail_key,
         allow_comments=allow_comments,
         exif_data=exif_data,
         status=PostStatus.ACTIVE.value,

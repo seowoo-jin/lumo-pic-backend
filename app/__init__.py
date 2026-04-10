@@ -41,7 +41,10 @@ def create_app(config_class=Config):
     migrate.init_app(app, db)
     bcrypt.init_app(app)
     limiter.init_app(app)
-    CORS(app, resources={r"/api/*": {"origins": "*"}})
+    cors_origins = os.getenv('CORS_ORIGINS', '*')
+    if cors_origins != '*':
+        cors_origins = [o.strip() for o in cors_origins.split(',')]
+    CORS(app, resources={r"/api/*": {"origins": cors_origins}})
 
     # Serve uploaded files statically in development
     from flask import send_from_directory
@@ -51,6 +54,11 @@ def create_app(config_class=Config):
         return send_from_directory(
             os.path.abspath(upload_folder), filename
         )
+
+    # Health check endpoint
+    @app.route('/health')
+    def health_check():
+        return {'status': 'ok'}, 200
 
     # Create API
     authorizations = {
